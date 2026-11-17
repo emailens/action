@@ -143,6 +143,41 @@ An email you never checked in Emailens, and its first arrival, pass and say
 so. Needs an API key and Node on the runner (GitHub-hosted runners have it);
 it runs `@emailens/cli`'s `emailens inbox wait`.
 
+### Saved test for every staging release
+
+For a stable release gate, create a saved test in **Dashboard → Release tests**
+from an approved preview and sandbox inbox. Add that inbox address and your API
+key as GitHub Actions secrets. Start the run before your staging app sends the
+email; the returned `run_id` scopes the later wait to this release, and the
+dashboard records the verdict with branch and commit metadata.
+
+```yaml
+- uses: actions/checkout@v4
+- id: emailens-run
+  uses: emailens/action@v1
+  with:
+    mode: inbox-start
+    test-id: YOUR_SAVED_TEST_ID
+    api-key: ${{ secrets.EMAILENS_API_KEY }}
+
+- name: Send the staging email
+  run: npm run test:send-email
+  env:
+    EMAIL_TO: ${{ secrets.EMAILENS_TEST_ADDRESS }}
+
+- uses: emailens/action@v1
+  with:
+    mode: inbox
+    test-id: YOUR_SAVED_TEST_ID
+    run-id: ${{ steps.emailens-run.outputs.run_id }}
+    timeout: "180"
+    api-key: ${{ secrets.EMAILENS_API_KEY }}
+```
+
+`inbox-start` has `run_id` and `started_at` outputs. The saved test controls
+the inbox, subject, sender, approved preview, and fail policy. `timeout` still
+controls how long CI waits for delivery.
+
 ## Available Client IDs
 
 `gmail-web`, `gmail-android`, `gmail-ios`, `outlook-web`, `outlook-windows`, `outlook-windows-legacy`, `outlook-ios`, `outlook-android`, `outlook-macos`, `apple-mail-macos`, `apple-mail-ios`, `yahoo-mail`, `yahoo-mail-android`, `yahoo-mail-ios`, `samsung-mail`, `thunderbird`, `hey-mail`, `protonmail`, `aol`, `fastmail`, `superhuman`

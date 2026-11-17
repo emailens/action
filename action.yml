@@ -8,7 +8,7 @@ branding:
 
 inputs:
   mode:
-    description: "'templates' (default): check email files against 21 clients. 'inbox': wait for an email your app sent to your Emailens test inbox and fail when it is no longer the email you checked, or changed since it last arrived."
+    description: "'templates' (default): check email files against 21 clients. 'inbox-start': create a run for a saved email test before staging sends. 'inbox': wait for the email and return the saved test verdict."
     required: false
     default: "templates"
   subject:
@@ -31,6 +31,12 @@ inputs:
     description: "inbox mode: what fails the step: all (default), check, drift, none"
     required: false
     default: "all"
+  test-id:
+    description: "Saved release test ID (required for inbox-start and inbox run tracking)"
+    required: false
+  run-id:
+    description: "Run ID returned by inbox-start; pass it to the inbox step after sending"
+    required: false
   pattern:
     description: "Glob pattern to find email HTML files (e.g. 'emails/**/*.html')"
     required: false
@@ -75,14 +81,20 @@ outputs:
     value: ${{ steps.check.outputs.passed || steps.inbox.outputs.passed }}
   summary:
     description: "Human-readable summary of results"
-    value: ${{ steps.check.outputs.summary || steps.inbox.outputs.summary }}
+    value: ${{ steps.check.outputs.summary || steps.inbox.outputs.summary || steps.inbox_start.outputs.summary }}
+  run_id:
+    description: "Run ID created by inbox-start; use it in the inbox step"
+    value: ${{ steps.inbox_start.outputs.run_id }}
+  started_at:
+    description: "ISO timestamp when inbox-start created this run"
+    value: ${{ steps.inbox_start.outputs.started_at }}
 
 runs:
   using: "composite"
   steps:
     - name: Check email compatibility
       id: check
-      if: ${{ inputs.mode != 'inbox' }}
+      if: ${{ inputs.mode != 'inbox' && inputs.mode != 'inbox-start' }}
       shell: bash
       env:
         INPUT_PATTERN: ${{ inputs.pattern }}
@@ -395,7 +407,7 @@ runs:
     # Opt-in. One comment per pull request, edited in place on every push.
     # comment.mjs decides create, update or skip, and never fails the job.
     - name: Comment on the pull request
-      if: ${{ always() && inputs.mode != 'inbox' && inputs.comment == 'true' && steps.check.outputs.results != '' }}
+      if: ${{ always() && inputs.mode != 'inbox' && inputs.mode != 'inbox-start' && inputs.comment == 'true' && steps.check.outputs.results != '' }}
       shell: bash
       env:
         INPUT_COMMENT: ${{ inputs.comment }}
@@ -415,6 +427,33 @@ runs:
         fi
         node "$GITHUB_ACTION_PATH/comment.mjs" || echo "Emailens: the pull request comment failed, skipped."
 
+    # ── Start a saved test before staging sends ───────────────────────────
+    - name: Start saved email test run
+      id: inbox_start
+      if: ${{ inputs.mode == 'inbox-start' }}
+      shell: bash
+      env:
+        EMAILENS_API_KEY: ${{ inputs.api-key }}
+        INPUT_TEST_ID: ${{ inputs.test-id }}
+      run: |
+        set -uo pipefail
+        if [ -z "${EMAILENS_API_KEY:-}" ] || [ -z "${INPUT_TEST_ID:-}" ]; then
+          echo "::error::inbox-start needs api-key and test-id."
+          exit 1
+        fi
+        echo "::add-mask::$EMAILENS_API_KEY"
+        OUT=$(npx --yes @emailens/cli@^0.14.2 inbox begin "$INPUT_TEST_ID" --json)
+        CODE=$?
+        echo "$OUT"
+        if [ "$CODE" -ne 0 ]; then exit "$CODE"; fi
+        EMAILENS_OUT="$OUT" node -e '
+          const fs = require("fs");
+          const r = JSON.parse(process.env.EMAILENS_OUT || "{}");
+          if (!r.runId) { console.error("Emailens did not return a run ID."); process.exit(1); }
+          fs.appendFileSync(process.env.GITHUB_OUTPUT, "run_id=" + r.runId + "\nstarted_at=" + r.startedAt + "\nsummary=Saved email test run started\n");
+          fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, "## Emailens test inbox\n\nSaved email test run started. Send the staging email, then wait using this run ID.\n");
+        '
+
     # ── inbox mode: the real email your app sent ─────────────────────────
     # Runs the CLI's `emailens inbox wait`, so the logic lives in one place.
     - name: Wait for the email your app sent
@@ -429,6 +468,8 @@ runs:
         INPUT_SINCE: ${{ inputs.since }}
         INPUT_TIMEOUT: ${{ inputs.timeout }}
         INPUT_FAIL_ON: ${{ inputs.fail-on }}
+        INPUT_TEST_ID: ${{ inputs.test-id }}
+        INPUT_RUN_ID: ${{ inputs.run-id }}
       run: |
         set -uo pipefail
         if [ -z "${EMAILENS_API_KEY:-}" ]; then
@@ -437,12 +478,19 @@ runs:
         fi
         echo "::add-mask::$EMAILENS_API_KEY"
         ARGS=(inbox wait --json --timeout "$INPUT_TIMEOUT" --fail-on "$INPUT_FAIL_ON")
+        if [ -n "${INPUT_TEST_ID:-}" ] || [ -n "${INPUT_RUN_ID:-}" ]; then
+          if [ -z "${INPUT_TEST_ID:-}" ] || [ -z "${INPUT_RUN_ID:-}" ]; then
+            echo "::error::inbox mode needs both test-id and run-id."
+            exit 1
+          fi
+          ARGS+=(--test "$INPUT_TEST_ID" --run-id "$INPUT_RUN_ID")
+        fi
         [ -n "${INPUT_SUBJECT:-}" ] && ARGS+=(--subject "$INPUT_SUBJECT")
         [ -n "${INPUT_SENDER:-}" ] && ARGS+=(--sender "$INPUT_SENDER")
         [ -n "${INPUT_INBOX:-}" ] && ARGS+=(--inbox "$INPUT_INBOX")
         [ -n "${INPUT_SINCE:-}" ] && ARGS+=(--since "$INPUT_SINCE")
 
-        OUT=$(npx --yes @emailens/cli@^0.12.0 "${ARGS[@]}")
+        OUT=$(npx --yes @emailens/cli@^0.14.2 "${ARGS[@]}")
         CODE=$?
         echo "$OUT"
 

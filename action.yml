@@ -442,7 +442,9 @@ runs:
           exit 1
         fi
         echo "::add-mask::$EMAILENS_API_KEY"
-        OUT=$(npx --yes @emailens/cli@^0.14.2 inbox begin "$INPUT_TEST_ID" --json)
+        # IDs are random base64url, so 1 in 64 begins with "-"; after "--" the
+        # CLI cannot read the test ID as flags.
+        OUT=$(npx --yes @emailens/cli@^0.14.2 inbox begin --json -- "$INPUT_TEST_ID")
         CODE=$?
         echo "$OUT"
         if [ "$CODE" -ne 0 ]; then exit "$CODE"; fi
@@ -477,18 +479,21 @@ runs:
           exit 1
         fi
         echo "::add-mask::$EMAILENS_API_KEY"
-        ARGS=(inbox wait --json --timeout "$INPUT_TIMEOUT" --fail-on "$INPUT_FAIL_ON")
+        # Every value as --flag=value: an ID (1 in 64) or a subject such as
+        # "-50% off" that begins with "-" is otherwise read as short flags, and
+        # the CLI drops the value (2026-12-18: run ID -TuEw1mrQfLNrFWkIE).
+        ARGS=(inbox wait --json --timeout="$INPUT_TIMEOUT" --fail-on="$INPUT_FAIL_ON")
         if [ -n "${INPUT_TEST_ID:-}" ] || [ -n "${INPUT_RUN_ID:-}" ]; then
           if [ -z "${INPUT_TEST_ID:-}" ] || [ -z "${INPUT_RUN_ID:-}" ]; then
             echo "::error::inbox mode needs both test-id and run-id."
             exit 1
           fi
-          ARGS+=(--test "$INPUT_TEST_ID" --run-id "$INPUT_RUN_ID")
+          ARGS+=(--test="$INPUT_TEST_ID" --run-id="$INPUT_RUN_ID")
         fi
-        [ -n "${INPUT_SUBJECT:-}" ] && ARGS+=(--subject "$INPUT_SUBJECT")
-        [ -n "${INPUT_SENDER:-}" ] && ARGS+=(--sender "$INPUT_SENDER")
-        [ -n "${INPUT_INBOX:-}" ] && ARGS+=(--inbox "$INPUT_INBOX")
-        [ -n "${INPUT_SINCE:-}" ] && ARGS+=(--since "$INPUT_SINCE")
+        [ -n "${INPUT_SUBJECT:-}" ] && ARGS+=(--subject="$INPUT_SUBJECT")
+        [ -n "${INPUT_SENDER:-}" ] && ARGS+=(--sender="$INPUT_SENDER")
+        [ -n "${INPUT_INBOX:-}" ] && ARGS+=(--inbox="$INPUT_INBOX")
+        [ -n "${INPUT_SINCE:-}" ] && ARGS+=(--since="$INPUT_SINCE")
 
         OUT=$(npx --yes @emailens/cli@^0.14.2 "${ARGS[@]}")
         CODE=$?

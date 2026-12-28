@@ -105,8 +105,10 @@ runs:
         INPUT_MAX_FILES: ${{ inputs.max-files }}
         INPUT_FAIL_ON_ERROR: ${{ inputs.fail-on-error }}
       run: |
-        # Disable set -e — we handle errors explicitly to avoid silent crashes
-        set -uo pipefail
+        # GitHub starts `shell: bash` with -e on, and `set -uo pipefail` leaves it
+        # on. Off here: errors are handled below, and -e ends the step before the
+        # reason is printed.
+        set +e -uo pipefail
 
         # The app host, not the apex: emailens.dev answers /api/* with a 308,
         # which curl does not follow, and following it would drop the API key.
@@ -436,7 +438,8 @@ runs:
         EMAILENS_API_KEY: ${{ inputs.api-key }}
         INPUT_TEST_ID: ${{ inputs.test-id }}
       run: |
-        set -uo pipefail
+        # +e: a failing CLI must not end the step before its answer is printed.
+        set +e -uo pipefail
         if [ -z "${EMAILENS_API_KEY:-}" ] || [ -z "${INPUT_TEST_ID:-}" ]; then
           echo "::error::inbox-start needs api-key and test-id."
           exit 1
@@ -473,7 +476,8 @@ runs:
         INPUT_TEST_ID: ${{ inputs.test-id }}
         INPUT_RUN_ID: ${{ inputs.run-id }}
       run: |
-        set -uo pipefail
+        # +e: a failing CLI must not end the step before its answer is printed.
+        set +e -uo pipefail
         if [ -z "${EMAILENS_API_KEY:-}" ]; then
           echo "::error::inbox mode needs api-key (an Emailens API key, from a secret)."
           exit 1
